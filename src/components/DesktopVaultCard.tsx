@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  Keyboard,
   StyleSheet,
   Text,
   TextInput,
@@ -16,13 +17,21 @@ import type { PairedDesktop } from "../types/recovery";
 interface DesktopVaultCardProps {
   desktop: PairedDesktop;
   onRemove: (desktop: PairedDesktop) => void;
+  onChallengeFocus?: (yOffsetInCard: number) => void;
 }
 
-export function DesktopVaultCard({ desktop, onRemove }: DesktopVaultCardProps) {
+export function DesktopVaultCard({
+  desktop,
+  onRemove,
+  onChallengeFocus,
+}: DesktopVaultCardProps) {
   const [totpCode, setTotpCode] = useState("------");
   const [remaining, setRemaining] = useState(30);
   const [challengeInput, setChallengeInput] = useState("");
+  const [challengeFocused, setChallengeFocused] = useState(false);
   const [showFallbackCode, setShowFallbackCode] = useState(false);
+
+  const challengeBoxY = useRef(0);
 
   useEffect(() => {
     if (!desktop.totpSecret) return;
@@ -48,16 +57,26 @@ export function DesktopVaultCard({ desktop, onRemove }: DesktopVaultCardProps) {
       ? computeChallengeResponse(desktop.totpSecret, challengeInput)
       : null;
 
+  const progressColor =
+    remaining <= 3 ? "#fb7185" : remaining <= 7 ? "#f59e0b" : "#a78bfa";
+
   return (
     <View style={styles.card}>
       <View style={styles.headerRow}>
-        <View>
-          <Text style={styles.name}>{desktop.desktopName}</Text>
-          <Text style={styles.meta}>
-            Paired {new Date(desktop.registeredAt).toLocaleDateString()}
-          </Text>
+        <View style={styles.nameGroup}>
+          <View style={styles.statusDot} />
+          <View>
+            <Text style={styles.name}>{desktop.desktopName}</Text>
+            <Text style={styles.meta}>
+              Paired {new Date(desktop.registeredAt).toLocaleDateString()}
+            </Text>
+          </View>
         </View>
-        <TouchableOpacity onPress={() => onRemove(desktop)}>
+        <TouchableOpacity
+          onPress={() => onRemove(desktop)}
+          hitSlop={10}
+          style={styles.removeBtn}
+        >
           <Text style={styles.removeLink}>Remove</Text>
         </TouchableOpacity>
       </View>
@@ -67,7 +86,9 @@ export function DesktopVaultCard({ desktop, onRemove }: DesktopVaultCardProps) {
         <View style={styles.totpBox}>
           <View style={styles.headerRow}>
             <Text style={styles.sectionLabel}>6-DIGIT OTP (TOTP)</Text>
-            <Text style={styles.timerText}>{remaining}s</Text>
+            <Text style={[styles.timerText, { color: progressColor }]}>
+              {remaining}s
+            </Text>
           </View>
           <Text selectable style={styles.totpDigits}>
             {formattedTotp}
@@ -76,7 +97,10 @@ export function DesktopVaultCard({ desktop, onRemove }: DesktopVaultCardProps) {
             <View
               style={[
                 styles.progressFill,
-                { width: `${(remaining / 30) * 100}%` },
+                {
+                  width: `${(remaining / 30) * 100}%`,
+                  backgroundColor: progressColor,
+                },
               ]}
             />
           </View>
@@ -90,22 +114,63 @@ export function DesktopVaultCard({ desktop, onRemove }: DesktopVaultCardProps) {
 
       {/* Method 2: Offline Challenge-Response */}
       {desktop.totpSecret && (
-        <View style={styles.challengeBox}>
-          <Text style={styles.sectionLabel}>CHALLENGE–RESPONSE</Text>
-          <TextInput
-            style={styles.challengeInput}
-            value={challengeInput}
-            onChangeText={(t) =>
-              setChallengeInput(t.replace(/\D/g, "").slice(0, 6))
-            }
-            keyboardType="number-pad"
-            maxLength={6}
-            placeholder="Enter 6-digit PC challenge"
-            placeholderTextColor="#64748b"
-          />
+        <View
+          style={styles.challengeBox}
+          onLayout={(e) => {
+            challengeBoxY.current = e.nativeEvent.layout.y;
+          }}
+        >
+          <View style={styles.headerRow}>
+            <Text style={styles.sectionLabel}>CHALLENGE–RESPONSE</Text>
+            {challengeFocused && (
+              <TouchableOpacity
+                onPress={() => Keyboard.dismiss()}
+                hitSlop={8}
+                style={styles.donePill}
+              >
+                <Text style={styles.donePillText}>Done</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <Text style={styles.helperText}>
+            Type the 6-digit code shown on your PC
+          </Text>
+
+          <View style={styles.inputRow}>
+            <TextInput
+              style={[
+                styles.challengeInput,
+                challengeFocused && styles.challengeInputFocused,
+              ]}
+              value={challengeInput}
+              onChangeText={(t) =>
+                setChallengeInput(t.replace(/\D/g, "").slice(0, 6))
+              }
+              onFocus={() => {
+                setChallengeFocused(true);
+                onChallengeFocus?.(challengeBoxY.current);
+              }}
+              onBlur={() => setChallengeFocused(false)}
+              keyboardType="number-pad"
+              returnKeyType="done"
+              maxLength={6}
+              placeholder="000000"
+              placeholderTextColor="#52525b"
+            />
+            {challengeInput.length > 0 && (
+              <TouchableOpacity
+                style={styles.clearBtn}
+                onPress={() => setChallengeInput("")}
+                hitSlop={6}
+              >
+                <Text style={styles.clearBtnText}>Clear</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+
           {challengeResponse && (
             <View style={styles.responsePill}>
-              <Text style={styles.responseLabel}>8-Digit Response:</Text>
+              <Text style={styles.responseLabel}>8-Digit Response</Text>
               <Text selectable style={styles.responseDigits}>
                 {challengeResponse}
               </Text>
@@ -118,15 +183,20 @@ export function DesktopVaultCard({ desktop, onRemove }: DesktopVaultCardProps) {
       <TouchableOpacity
         style={styles.secondaryBtn}
         onPress={() => setShowFallbackCode((v) => !v)}
+        activeOpacity={0.8}
       >
         <Text style={styles.secondaryBtnText}>
-          {showFallbackCode ? "Hide 12-Char Code" : "Reveal 12-Char Recovery Code"}
+          {showFallbackCode
+            ? "Hide Backup Recovery Code"
+            : "Show Backup Recovery Code"}
         </Text>
       </TouchableOpacity>
 
       {showFallbackCode && (
         <View style={styles.fallbackBox}>
-          <Text style={styles.fallbackLabel}>Offline 12-Char Recovery Code:</Text>
+          <Text style={styles.fallbackLabel}>
+            Offline 12-Char Recovery Code
+          </Text>
           <Text selectable style={styles.fallbackCode}>
             {desktop.recoveryCode}
           </Text>
@@ -150,6 +220,18 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
   },
+  nameGroup: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    flex: 1,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: "#10b981",
+  },
   name: {
     color: "#fafafa",
     fontSize: 16,
@@ -159,6 +241,10 @@ const styles = StyleSheet.create({
     color: "#71717a",
     fontSize: 11,
     marginTop: 2,
+  },
+  removeBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
   },
   removeLink: {
     color: "#fb7185",
@@ -180,15 +266,16 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
   },
   timerText: {
-    color: "#ddd6fe",
     fontSize: 12,
     fontWeight: "700",
+    fontVariant: ["tabular-nums"],
   },
   totpDigits: {
     color: "#ffffff",
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: "800",
     letterSpacing: 3,
+    fontVariant: ["tabular-nums"],
   },
   progressTrack: {
     height: 4,
@@ -199,7 +286,6 @@ const styles = StyleSheet.create({
   },
   progressFill: {
     height: "100%",
-    backgroundColor: "#a78bfa",
   },
   challengeBox: {
     backgroundColor: "#18181b",
@@ -209,18 +295,60 @@ const styles = StyleSheet.create({
     padding: 12,
     gap: 8,
   },
+  helperText: {
+    color: "#a1a1aa",
+    fontSize: 12,
+  },
+  donePill: {
+    backgroundColor: "rgba(139, 92, 246, 0.2)",
+    borderColor: "rgba(139, 92, 246, 0.4)",
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+  },
+  donePillText: {
+    color: "#ddd6fe",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+  inputRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
   challengeInput: {
+    flex: 1,
     backgroundColor: "#09090b",
     borderColor: "#3f3f46",
     borderWidth: 1,
     borderRadius: 10,
     color: "#fafafa",
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 14,
+    paddingVertical: 11,
+    fontSize: 16,
     fontWeight: "700",
-    letterSpacing: 2,
+    letterSpacing: 4,
     textAlign: "center",
+    fontVariant: ["tabular-nums"],
+  },
+  challengeInputFocused: {
+    borderColor: "#a78bfa",
+  },
+  clearBtn: {
+    backgroundColor: "#27272a",
+    borderColor: "#3f3f46",
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  clearBtnText: {
+    color: "#e4e4e7",
+    fontSize: 12,
+    fontWeight: "600",
   },
   responsePill: {
     flexDirection: "row",
@@ -231,35 +359,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
   },
   responseLabel: {
     color: "#a7f3d0",
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: "600",
   },
   responseDigits: {
     color: "#6ee7b7",
-    fontSize: 17,
+    fontSize: 18,
     fontWeight: "800",
     letterSpacing: 1.5,
-  },
-  actionRow: {
-    flexDirection: "row",
-    gap: 8,
+    fontVariant: ["tabular-nums"],
   },
   secondaryBtn: {
-    flex: 1,
     backgroundColor: "#18181b",
     borderColor: "#3f3f46",
     borderWidth: 1,
     borderRadius: 10,
-    paddingVertical: 9,
+    paddingVertical: 11,
     alignItems: "center",
   },
   secondaryBtnText: {
     color: "#e4e4e7",
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: "600",
   },
   fallbackBox: {
@@ -267,7 +391,7 @@ const styles = StyleSheet.create({
     borderColor: "#3f3f46",
     borderWidth: 1,
     borderRadius: 10,
-    padding: 10,
+    padding: 12,
     gap: 4,
   },
   fallbackLabel: {
@@ -279,6 +403,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: "800",
     letterSpacing: 1.2,
+    fontVariant: ["tabular-nums"],
   },
   legacyHint: {
     color: "#a1a1aa",
